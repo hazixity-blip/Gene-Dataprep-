@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gene Sorter</title>
+<meta name="description" content="Pull chosen genes out of Ensembl FASTA files, entirely in your browser.">
+<style>
+/* ---------- Colours (light mode first, dark mode overrides below) ---------- */
+:root{
+  --teal:#0F5C5C; --gold:#E8A33D; --cream:#FFF6E5; --mint:#E6F4F1;
+  --bg:var(--cream); --card:#fff; --soft:var(--mint); --text:#14312f; --muted:#52706d;
+  --line:#cfe3de; --btn:var(--teal); --btn-text:#fff; --ok:#1c7c4d; --bad:#b3372f;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#0b2423; --card:#123433; --soft:#0f2d2c; --text:#e6f4f1; --muted:#9fc2bd;
+    --line:#245250; --btn:var(--gold); --btn-text:#1b2b2a; --ok:#58d49a; --bad:#ff8a80;
+    color-scheme:dark;
+  }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);line-height:1.55;
+  font-family:Georgia,"Iowan Old Style","Palatino Linotype",serif}
+h1,h2,h3,button,label,input,textarea,table,.sans{
+  font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:860px;margin:0 auto;padding:0 16px 40px}
+
+/* ---------- Header ---------- */
+header{background:var(--teal);color:#fff;padding:30px 16px 26px;border-bottom:5px solid var(--gold)}
+header div{max-width:860px;margin:0 auto}
+header h1{margin:0;font-size:2.1rem;letter-spacing:.2px}
+header p{margin:6px 0 0;color:#cfe9e4;max-width:60ch}
+
+/* ---------- Cards ---------- */
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin-top:18px}
+.card h2{margin:0 0 10px;font-size:1.15rem;color:var(--teal)}
+@media (prefers-color-scheme:dark){.card h2{color:var(--gold)}}
+.how{background:var(--soft)}
+.how ol{margin:0;padding-left:1.3em} .how li{margin:5px 0}
+
+/* ---------- Drop zone ---------- */
+.drop{border:2px dashed var(--teal);border-radius:12px;padding:22px;text-align:center;background:var(--soft);
+  transition:background .15s,border-color .15s}
+.drop.over{border-color:var(--gold);background:color-mix(in srgb,var(--gold) 18%,var(--soft))}
+.drop p{margin:0 0 10px;color:var(--muted)}
+.row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+
+/* ---------- Buttons and fields ---------- */
+button{background:var(--btn);color:var(--btn-text);border:0;border-radius:8px;padding:10px 18px;
+  font-size:1rem;font-weight:600;cursor:pointer}
+button.ghost{background:transparent;color:var(--teal);border:1.5px solid var(--teal)}
+@media (prefers-color-scheme:dark){button.ghost{color:var(--gold);border-color:var(--gold)}}
+button:disabled{opacity:.5;cursor:not-allowed}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+textarea,input[type=text]{width:100%;padding:9px 11px;border:1.5px solid var(--line);border-radius:8px;
+  background:var(--card);color:var(--text);font-size:1rem}
+textarea{min-height:90px;resize:vertical}
+
+/* ---------- File list ---------- */
+#fileList{margin-top:12px;display:grid;gap:8px}
+.file{display:grid;grid-template-columns:1fr 150px auto;gap:8px;align-items:center;
+  background:var(--soft);border-radius:8px;padding:8px 10px}
+.file .name{font-size:.9rem;overflow-wrap:anywhere}
+.file .name small{display:block;color:var(--muted)}
+.file button{padding:6px 10px;font-size:.85rem}
+@media (max-width:560px){.file{grid-template-columns:1fr}}
+
+.opts{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.opts label{cursor:pointer}
+
+/* ---------- Messages, progress, table ---------- */
+.msg{border-radius:8px;padding:10px 14px;margin-top:12px;font-family:system-ui,sans-serif}
+.msg.err{background:color-mix(in srgb,var(--bad) 15%,var(--card));border-left:5px solid var(--bad)}
+.msg.info{background:color-mix(in srgb,var(--gold) 20%,var(--card));border-left:5px solid var(--gold)}
+.bar{height:14px;background:var(--soft);border-radius:7px;overflow:hidden;margin-top:12px;border:1px solid var(--line)}
+.bar i{display:block;height:100%;width:0;background:var(--gold);transition:width .15s}
+#status{font-size:.9rem;color:var(--muted);margin-top:6px;font-family:system-ui,sans-serif}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:.95rem}
+th,td{border-bottom:1px solid var(--line);padding:8px 10px;text-align:center}
+th:first-child,td:first-child{text-align:left;font-weight:600}
+th{background:var(--soft)}
+td small{display:block;color:var(--muted)}
+.ok{color:var(--ok);font-weight:700;font-size:1.2rem} .no{color:var(--bad);font-weight:700;font-size:1.2rem}
+footer{text-align:center;color:var(--muted);font-size:.9rem;padding:22px 16px;font-family:system-ui,sans-serif}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+
+<header><div>
+  <h1>Gene Sorter</h1>
+  <p>Pick out just the genes you care about from big Ensembl FASTA files, and get one tidy file per gene.</p>
+</div></header>
+
+<main>
+
+<!-- ======================= HOW TO USE ======================= -->
+<section class="card how">
+  <h2>How to use</h2>
+  <ol>
+    <li><b>Add your files.</b> Drop Ensembl cDNA or CDS files (.fa or .fa.gz) below and give each one a species name.</li>
+    <li><b>Type your genes.</b> Gene symbols such as MAOA, DRD4, COMT. Then choose which transcripts to keep.</li>
+    <li><b>Press “Sort genes”</b> and download the zip. You get one combined FASTA file per gene plus a report.</li>
+  </ol>
+</section>
+
+<!-- ======================= STEP 1: FILES ======================= -->
+<section class="card">
+  <h2>1. Your FASTA files</h2>
+  <div class="drop" id="drop">
+    <p>Drag and drop files here</p>
+    <div class="row">
+      <button type="button" id="pick">Choose files</button>
+      <button type="button" class="ghost" id="example">Try an example</button>
+    </div>
+    <input type="file" id="fileInput" multiple hidden>
+  </div>
+  <div id="fileList"></div>
+</section>
+
+<!-- ======================= STEP 2: GENES ======================= -->
+<section class="card">
+  <h2>2. Genes and transcripts</h2>
+  <label for="genes">Gene symbols (separate with commas, spaces or new lines)</label>
+  <textarea id="genes" placeholder="MAOA, DRD4, COMT"></textarea>
+  <div class="opts" role="radiogroup" aria-label="Transcripts to keep">
+    <label><input type="radio" name="mode" value="longest" checked> Longest transcript only (default)</label>
+    <label><input type="radio" name="mode" value="first"> First transcript only</label>
+    <label><input type="radio" name="mode" value="all"> All transcripts</label>
+  </div>
+  <p style="margin:16px 0 0"><button type="button" id="run">Sort genes</button></p>
+  <div class="bar" id="barWrap" hidden><i id="bar"></i></div>
+  <div id="status" aria-live="polite"></div>
+  <div id="messages"></div>
+</section>
+
+<!-- ======================= RESULTS ======================= -->
+<section class="card" id="results" hidden>
+  <h2>Results</h2>
+  <div class="scroll"><table id="grid"></table></div>
+  <p style="margin:16px 0 0"><button type="button" id="download">Download zip</button></p>
+</section>
+
+</main>
+
+<footer>🔒 All processing happens locally in your browser. Your files are never uploaded anywhere.</footer>
+
+<!-- JSZip, pinned to an exact version -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+"use strict";
+
+/* ====================================================================
+   Gene Sorter – everything runs in the browser, nothing is uploaded.
+   ==================================================================== */
+
+const $ = id => document.getElementById(id);
+let entries = [];      // uploaded files: { file, label }
+let zipBlob = null;    // the finished zip, ready to download
+let running = false;
+
+/* Accepted file names: .fa .fasta .fna .fas, optionally ending in .gz, or any .gz */
+const OK_NAME = /\.(fa|fasta|fna|fas)(\.gz)?$|\.gz$/i;
+
+/* ---------------- Small helpers ---------------- */
+
+// Escape text before putting it into HTML
+function esc(s){ return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+// Show a friendly message (kind is "err" or "info")
+function say(kind, html){ $('messages').insertAdjacentHTML('beforeend', `<div class="msg ${kind}">${html}</div>`); }
+function clearMessages(){ $('messages').innerHTML = ''; }
+
+// "Canis_lupus_familiaris.CanFam3.1.cdna.all.fa.gz" -> "Canis_lupus_familiaris"
+function guessLabel(name){ return name.replace(/\.gz$/i,'').split('.')[0]; }
+
+// Safe species name for FASTA headers (no spaces)
+function cleanLabel(s, fallback){ return (s.trim().replace(/\s+/g,'_')) || fallback; }
+
+// Safe file name for the zip
+function safeName(s){ return s.replace(/[^A-Za-z0-9._-]/g,'_'); }
+
+// Wrap a sequence into 60-character lines
+function wrap60(seq){ const out=[]; for(let i=0;i<seq.length;i+=60) out.push(seq.slice(i,i+60)); return out.join('\n'); }
+
+/* ---------------- File list ---------------- */
+
+function addFiles(fileList){
+  const bad = [];
+  for(const f of fileList){
+    if(!OK_NAME.test(f.name)){ bad.push(f.name); continue; }
+    entries.push({file:f, label:guessLabel(f.name)});
+  }
+  if(bad.length){
+    say('err', `These files were skipped because they don’t look like FASTA files: <b>${esc(bad.join(', '))}</b>.
+      Please use <b>.fa</b>, <b>.fasta</b> or <b>.fa.gz</b> files.`);
+  }
+  renderFiles();
+}
+
+function renderFiles(){
+  const box = $('fileList');
+  box.innerHTML = '';
+  entries.forEach((e,i) => {
+    const row = document.createElement('div');
+    row.className = 'file';
+    row.innerHTML = `<div class="name">${esc(e.file.name)}<small>${(e.file.size/1048576).toFixed(2)} MB</small></div>
+      <input type="text" value="${esc(e.label)}" aria-label="Species label for ${esc(e.file.name)}" placeholder="species">
+      <button type="button" class="ghost">Remove</button>`;
+    row.querySelector('input').addEventListener('input', ev => { e.label = ev.target.value; });
+    row.querySelector('button').addEventListener('click', () => { entries.splice(i,1); renderFiles(); });
+    box.appendChild(row);
+  });
+}
+
+/* Drag and drop + file button */
+const drop = $('drop');
+['dragenter','dragover'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave','drop'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', e => addFiles(e.dataTransfer.files));
+$('pick').onclick = () => $('fileInput').click();
+$('fileInput').onchange = e => { addFiles(e.target.files); e.target.value = ''; };
+
+/* ---------------- Built-in demo ---------------- */
+
+// Makes a repeatable pseudo-random DNA string, so the demo needs no big literals
+function fakeDNA(seed, n){
+  let s = seed, out = '';
+  for(let i=0;i<n;i++){ s = (s*1103515245 + 12345) & 0x7fffffff; out += 'ACGT'[(s>>16)&3]; }
+  return out;
+}
+function demoFasta(species){
+  const h = (tx, gene, sym) => `>${tx} cdna chromosome:Demo:1:1:100:1 gene:${gene} gene_biotype:protein_coding transcript_biotype:protein_coding gene_symbol:${sym} description:demo gene`;
+  const seed = species === 'dog' ? 7 : 42;
+  let t = [
+    h('ENSDEMO_MAOA_1','ENSG001','MAOA') + '\n' + fakeDNA(seed,150),
+    h('ENSDEMO_MAOA_2','ENSG001','MAOA') + '\n' + fakeDNA(seed+1,210),  // longer: wins in "longest" mode
+    h('ENSDEMO_IGF1R_1','ENSG002','IGF1R') + '\n' + fakeDNA(seed+2,180), // must NOT match IGF1
+    h('ENSDEMO_IGF1_1','ENSG003','IGF1') + '\n' + fakeDNA(seed+3,120)
+  ];
+  if(species === 'human') t.push(h('ENSDEMO_DRD4_1','ENSG004','DRD4') + '\n' + fakeDNA(seed+4,135)); // human only
+  return t.join('\n') + '\n';
+}
+$('example').onclick = () => {
+  entries = ['dog','human'].map(sp => ({file:new File([demoFasta(sp)], `${sp}.demo.cdna.fa`), label:sp}));
+  $('genes').value = 'MAOA, IGF1, DRD4, COMT';
+  clearMessages(); renderFiles();
+  say('info', 'Demo loaded: two tiny files and four genes. Press <b>Sort genes</b>. COMT is not in the demo, so you’ll see how a “not found” looks.');
+};
+
+/* ---------------- Streaming FASTA scanner ---------------- */
+
+/*
+  Reads one file as a stream, line by line, so even a 100 MB file never has
+  to sit in memory. Only records for genes you asked for are kept.
+    wanted : Map of UPPERCASE symbol -> symbol as the user typed it
+    store  : store[gene][species] = [ {id, seq}, ... ]
+*/
+async function scanFile(entry, species, wanted, mode, store, onProgress){
+  const file = entry.file;
+
+  // Detect gzip by its first two bytes (works even if the name is misleading)
+  const magic = new Uint8Array(await file.slice(0,2).arrayBuffer());
+  const gz = magic[0] === 0x1f && magic[1] === 0x8b;
+
+  // Count compressed bytes as they flow past, for the progress bar
+  let bytes = 0;
+  const counter = new TransformStream({ transform(chunk, ctrl){ bytes += chunk.length; ctrl.enqueue(chunk); } });
+  let stream = file.stream().pipeThrough(counter);
+  if(gz) stream = stream.pipeThrough(new DecompressionStream('gzip'));
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader();
+
+  let cur = null;          // the record being collected (only if it is a wanted gene)
+  let headers = 0;         // how many ">" lines we saw (to detect non-FASTA files)
+  let lastYield = performance.now();
+
+  // Called when a record ends: keep it according to the transcript choice
+  function finish(){
+    if(!cur) return;
+    const seq = cur.parts.join('');
+    if(seq){
+      const slot = ((store[cur.gene] ||= {})[species] ||= []);
+      if(mode === 'all') slot.push({id:cur.id, seq});
+      else if(mode === 'first'){ if(!slot.length) slot.push({id:cur.id, seq}); }
+      else if(!slot.length || seq.length > slot[0].seq.length) slot[0] = {id:cur.id, seq}; // longest
+    }
+    cur = null;
+  }
+
+  function handleLine(line){
+    if(line.charCodeAt(0) === 62){                 // a header line starting with ">"
+      finish(); headers++;
+      // Take gene_symbol: (or gene_name: as a fallback) up to the next space
+      const m = / gene_symbol:(\S+)/.exec(line) || / gene_name:(\S+)/.exec(line);
+      const gene = m && wanted.get(m[1].toUpperCase());   // EXACT, case-insensitive match
+      if(gene) cur = { gene, id: line.slice(1).split(/\s/)[0], parts: [] };
+    } else if(cur){
+      cur.parts.push(line.trim());                 // sequence line of a wanted gene
+    }
+  }
+
+  let buf = '';
+  while(true){
+    const {value, done} = await reader.read();
+    if(done) break;
+    buf += value;
+    const lines = buf.split('\n');
+    buf = lines.pop();                             // the last piece may be incomplete
+    for(const l of lines) handleLine(l.endsWith('\r') ? l.slice(0,-1) : l);
+
+    // Hand control back to the browser now and then so the page stays smooth
+    if(performance.now() - lastYield > 40){
+      onProgress(Math.min(1, bytes / (file.size || 1)));
+      await new Promise(r => setTimeout(r, 0));
+      lastYield = performance.now();
+    }
+  }
+  if(buf) handleLine(buf.endsWith('\r') ? buf.slice(0,-1) : buf);
+  finish();
+  onProgress(1);
+  return headers;
+}
+
+/* ---------------- Main run ---------------- */
+
+$('run').onclick = async () => {
+  if(running) return;
+  clearMessages(); zipBlob = null; $('results').hidden = true;
+
+  // ---- Check the inputs and explain problems kindly ----
+  if(!entries.length){ say('err','Please add at least one FASTA file first, or press <b>Try an example</b>.'); return; }
+  const geneList = [...new Map($('genes').value.split(/[\s,;]+/).filter(Boolean).map(g => [g.toUpperCase(), g])).values()];
+  if(!geneList.length){ say('err','The gene list is empty. Type one or more gene symbols, for example <b>MAOA, DRD4, COMT</b>.'); return; }
+  if(typeof JSZip === 'undefined'){ say('err','The zip library could not be loaded. Check your internet connection and reload the page.'); return; }
+  if(typeof DecompressionStream === 'undefined'){ say('err','This browser can’t unpack .gz files. Please use a recent Chrome, Edge, Firefox or Safari.'); return; }
+
+  const mode = document.querySelector('input[name=mode]:checked').value;
+  const wanted = new Map(geneList.map(g => [g.toUpperCase(), g]));
+  const store = {};
+  const speciesList = [];   // species in the order they were added (same label = merged)
+
+  running = true; $('run').disabled = true; $('barWrap').hidden = false;
+  try{
+    for(let i=0;i<entries.length;i++){
+      const e = entries[i];
+      const sp = cleanLabel(e.label, guessLabel(e.file.name));
+      if(!speciesList.includes(sp)) speciesList.push(sp);
+      $('status').textContent = `Reading ${e.file.name} (${i+1} of ${entries.length})…`;
+      try{
+        const headers = await scanFile(e, sp, wanted, mode, store, frac => {
+          $('bar').style.width = ((i + frac) / entries.length * 100).toFixed(1) + '%';
+        });
+        if(headers === 0) say('err', `<b>${esc(e.file.name)}</b> doesn’t look like a FASTA file (no “&gt;” header lines found).`);
+      }catch(err){
+        say('err', `Couldn’t read <b>${esc(e.file.name)}</b>. It may be damaged or not a valid .gz file.`);
+        console.error(err);
+      }
+    }
+    $('bar').style.width = '100%';
+    $('status').textContent = 'Building results…';
+
+    // ---- Build one FASTA per gene, plus the report ----
+    const zip = new JSZip();
+    let filesMade = 0;
+    const report = [
+      'Gene Sorter report',
+      `Date: ${new Date().toISOString()}`,
+      `Transcripts: ${{all:'all transcripts', longest:'longest transcript only', first:'first transcript only'}[mode]}`,
+      `Species: ${speciesList.join(', ')}`, ''
+    ];
+    for(const gene of geneList){
+      const parts = [];
+      report.push(gene);
+      for(const sp of speciesList){
+        const recs = (store[gene] && store[gene][sp]) || [];
+        if(!recs.length){ report.push(`  ${sp.padEnd(24)} NOT FOUND`); continue; }
+        report.push(`  ${sp.padEnd(24)} FOUND      transcripts kept: ${recs.length}   length: ${recs.map(r => r.seq.length).join(', ')} nt`);
+        for(const r of recs){
+          parts.push(`>${sp}${mode === 'all' ? '_' + r.id : ''}\n${wrap60(r.seq)}`);
+        }
+      }
+      report.push('');
+      if(parts.length){ zip.file(`${safeName(gene)}_combined.fasta`, parts.join('\n') + '\n'); filesMade++; }
+    }
+    zip.file('report.txt', report.join('\n'));
+
+    // ---- Show the on-screen grid ----
+    renderGrid(geneList, speciesList, store);
+    $('results').hidden = false;
+
+    if(!filesMade){
+      say('err','No matching genes were found in any file, so there is nothing to download. Check the spelling of the symbols. They must match the <b>gene_symbol</b> in the FASTA headers exactly (for example IGF1 will not match IGF1R).');
+      $('download').hidden = true;
+    } else {
+      zipBlob = await zip.generateAsync({type:'blob', compression:'DEFLATE'});
+      $('download').hidden = false;
+    }
+    $('status').textContent = 'Done.';
+  } finally {
+    running = false; $('run').disabled = false;
+  }
+};
+
+/* ---------------- Results table ---------------- */
+
+function renderGrid(genes, species, store){
+  let html = '<thead><tr><th>Gene</th>' + species.map(s => `<th>${esc(s)}</th>`).join('') + '</tr></thead><tbody>';
+  for(const g of genes){
+    html += `<tr><td>${esc(g)}</td>`;
+    for(const sp of species){
+      const recs = (store[g] && store[g][sp]) || [];
+      html += recs.length
+        ? `<td><span class="ok" title="Found">✓</span><small>${recs.length} transcript${recs.length>1?'s':''}, ${recs.map(r=>r.seq.length).join(', ')} nt</small></td>`
+        : `<td><span class="no" title="Not found">✗</span></td>`;
+    }
+    html += '</tr>';
+  }
+  $('grid').innerHTML = html + '</tbody>';
+}
+
+/* ---------------- Download ---------------- */
+
+$('download').onclick = () => {
+  if(!zipBlob) return;
+  const url = URL.createObjectURL(zipBlob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'gene_sorter_results.zip';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+};
+</script>
+</body>
+</html>
